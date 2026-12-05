@@ -1,0 +1,26 @@
+{
+  "manifest_version": 3,
+  "name": "دانلودر مکتب‌خونه",
+  "version": "1.0.0",
+  "description": "دانلود دوره‌های مکتب‌خونه با دسته‌بندی خودکار پوشه دوره و فصل‌ها",
+  "permissions": ["downloads", "storage", "tabs"],
+  "host_permissions": [
+    "https://maktabkhooneh.org/*",
+    "https://*.maktabkhooneh.org/*"
+  ],
+  "action": {
+    "default_title": "دانلودر مکتب‌خونه",
+    "default_icon": {
+      "16": "icon-16.png",
+      "32": "icon-32.png",
+      "48": "icon-48.png",
+      "128": "icon-128.png"
+    }
+  },
+  "icons": {
+    "16": "icon-16.png",
+    "32": "icon-32.png",
+    "48": "icon-48.png",
+    "128": "icon-128.png"
+  }
+}
