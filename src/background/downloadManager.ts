@@ -10,22 +10,30 @@ import {
   pickAudioDownloadUrl,
   probeVideoFileSize,
 } from '@/api/maktabApi';
-import { generateLessonHtml, generateQuizHtml } from '@/shared/htmlGenerator';
-import type { BackgroundEvent, ExportLinksPayload, StartQueuePayload } from '@/shared/messages';
+import {
+  extractImageUrlsFromHtml,
+  extractQuizImageUrls,
+  generateLessonHtml,
+  generateQuizHtml,
+} from '@/shared/htmlGenerator';
+import type { BackgroundEvent, StartQueuePayload } from '@/shared/messages';
 import { isValidQualityOption, pickDirectMp4Url, selectVideoQuality } from '@/shared/quality';
 import type {
   CourseContext,
   DownloadSessionState,
-  ExportedDownloadLink,
-  ExportLinksResult,
   QualityOption,
   QueueItemState,
   ThemeMode,
   UnitDetailsResponse,
 } from '@/shared/types';
 import { getUnitTypeMeta, resolveFileExtension, UNIT_TYPE } from '@/shared/unitTypes';
-import { extractUnitFiles, hasMeaningfulLessonText } from '@/shared/unitResources';
-import { buildAttachmentPath, buildDownloadPath, toAbsoluteMaktabUrl } from '@/shared/urlParser';
+import { extractUnitFiles, shouldSaveLessonHtml } from '@/shared/unitResources';
+import {
+  buildAttachmentPath,
+  buildDownloadPath,
+  buildMaktabUnitUrl,
+  toAbsoluteMaktabUrl,
+} from '@/shared/urlParser';
 
 const COMPLETED_CACHE_PREFIX = 'mktb_dl_completed_';
 const SIZE_CACHE_PREFIX = 'mktb_dl_sizes_';
@@ -55,19 +63,63 @@ const INITIAL_SESSION: DownloadSessionState = {
   unitSizesBytes: {},
   resolvedSizeUnitIds: {},
   speedBytesPerSec: 0,
+  averageSpeedBytesPerSec: 0,
 };
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function encodeUtf8Base64(text: string): string {
-  const bytes = new TextEncoder().encode(text);
+const MAX_INLINED_IMAGE_BYTES = 5 * 1024 * 1024;
+const MAX_TOTAL_INLINED_IMAGES_BYTES = 25 * 1024 * 1024;
+const IMAGE_INLINE_TIMEOUT_MS = 8000;
+
+const IMAGE_EXT_MIME_MAP: Record<string, string> = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  svg: 'image/svg+xml',
+  avif: 'image/avif',
+  bmp: 'image/bmp',
+};
+
+function encodeBytesToBase64(bytes: Uint8Array): string {
   let binary = '';
   for (let i = 0; i < bytes.length; i += 0x8000) {
     binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   }
   return btoa(binary);
+}
+
+function encodeUtf8Base64(text: string): string {
+  return encodeBytesToBase64(new TextEncoder().encode(text));
+}
+
+function resolveImageMimeType(contentTypeHeader: string | null, imageUrl: string): string | null {
+  const mime = contentTypeHeader?.split(';')[0]?.trim().toLowerCase() ?? '';
+  if (mime.startsWith('image/')) return mime;
+  if (mime && mime !== 'application/octet-stream' && mime !== 'binary/octet-stream') {
+    return null;
+  }
+
+  try {
+    const pathname = new URL(imageUrl).pathname.toLowerCase();
+    const ext = pathname.split('.').pop() ?? '';
+    return IMAGE_EXT_MIME_MAP[ext] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function isMaktabHost(url: string): boolean {
+  try {
+    const host = new URL(url).hostname.toLowerCase();
+    return host === 'maktabkhooneh.org' || host.endsWith('.maktabkhooneh.org');
+  } catch {
+    return false;
+  }
 }
 
 interface ChromeOffscreenGlobal {
@@ -136,6 +188,7 @@ export class DownloadManager {
   private pendingSizeUnitIds = new Set<number>();
   private lastSampleTime = 0;
   private lastSampleBytes = 0;
+  private activeDownloadMs = 0;
   private speedSamplerTimer: ReturnType<typeof setInterval> | null = null;
 
   attachPort(port: browser.Runtime.Port) {
@@ -190,6 +243,69 @@ export class DownloadManager {
     return (stored[key] as Record<number, number>) ?? {};
   }
 
+  private resolveUnitCourseSlug(payload: StartQueuePayload): string | null {
+    return (
+      payload.courseSlug ??
+      (this.courseContext.courseId === payload.courseId ? this.courseContext.slug : null)
+    );
+  }
+
+  private async inlineHtmlImages(urls: string[]): Promise<Record<string, string>> {
+    if (urls.length === 0) return {};
+
+    const result: Record<string, string> = {};
+    let totalBytes = 0;
+    let cursor = 0;
+    const workerCount = Math.min(4, urls.length);
+
+    const worker = async () => {
+      while (cursor < urls.length) {
+        if (this.session.isPaused || !this.session.isRunning) return;
+        if (totalBytes >= MAX_TOTAL_INLINED_IMAGES_BYTES) return;
+
+        const url = urls[cursor++];
+        const controller = typeof AbortController === 'function' ? new AbortController() : null;
+        const timeoutId = controller
+          ? setTimeout(() => controller.abort(), IMAGE_INLINE_TIMEOUT_MS)
+          : null;
+
+        try {
+          const res = await fetch(url, {
+            credentials: isMaktabHost(url) ? 'include' : 'omit',
+            signal: controller?.signal,
+          });
+          if (!res.ok) continue;
+
+          const declaredLength = Number.parseInt(res.headers.get('content-length') ?? '', 10);
+          if (Number.isFinite(declaredLength) && declaredLength > MAX_INLINED_IMAGE_BYTES) {
+            await res.body?.cancel();
+            continue;
+          }
+
+          const mime = resolveImageMimeType(res.headers.get('content-type'), url);
+          if (!mime) {
+            await res.body?.cancel();
+            continue;
+          }
+
+          const bytes = new Uint8Array(await res.arrayBuffer());
+          if (bytes.byteLength === 0 || bytes.byteLength > MAX_INLINED_IMAGE_BYTES) continue;
+          if (totalBytes + bytes.byteLength > MAX_TOTAL_INLINED_IMAGES_BYTES) continue;
+
+          totalBytes += bytes.byteLength;
+          result[url] = `data:${mime};base64,${encodeBytesToBase64(bytes)}`;
+        } catch {
+          // Keep original URL fallback if image fetch fails or times out
+        } finally {
+          if (timeoutId !== null) clearTimeout(timeoutId);
+        }
+      }
+    };
+
+    await Promise.all(Array.from({ length: workerCount }, () => worker()));
+    return result;
+  }
+
   private async loadSavedTheme(): Promise<ThemeMode> {
     try {
       const stored = await browser.storage.local.get(SETTINGS_STORAGE_KEY);
@@ -224,11 +340,7 @@ export class DownloadManager {
           const res = await fetch(url);
           if (!res.ok) return '';
           const buf = new Uint8Array(await res.arrayBuffer());
-          let binary = '';
-          for (let i = 0; i < buf.length; i += 0x8000) {
-            binary += String.fromCharCode(...buf.subarray(i, i + 0x8000));
-          }
-          const b64 = btoa(binary);
+          const b64 = encodeBytesToBase64(buf);
           return `@font-face { font-family: "${spec.family}"; src: url("data:font/woff2;base64,${b64}") format("woff2"); font-weight: ${spec.weight}; font-style: normal; font-display: swap; }`;
         } catch {
           return '';
@@ -279,7 +391,21 @@ export class DownloadManager {
     const key = `${COMPLETED_CACHE_PREFIX}${courseId}`;
     await browser.storage.local.remove(key);
     if (this.session.courseId === courseId) {
-      this.session = { ...this.session, completedUnitIds: {} };
+      let nextItems = this.session.items;
+      if (!this.session.isRunning) {
+        nextItems = {};
+        for (const [idStr, item] of Object.entries(this.session.items)) {
+          if (item.status !== 'completed' && item.status !== 'skipped') {
+            nextItems[Number(idStr)] = item;
+          }
+        }
+        this.queueOrder = this.queueOrder.filter((id) => id in nextItems);
+      }
+      this.session = {
+        ...this.session,
+        completedUnitIds: {},
+        items: nextItems,
+      };
       this.broadcastState();
     }
   }
@@ -542,6 +668,7 @@ export class DownloadManager {
       maxConcurrent: Math.max(1, Math.min(10, Math.round(payload.maxConcurrent || 1))),
     };
     this.queueOrder = orderedIds;
+    this.activeDownloadMs = 0;
     this.session = {
       courseId: payload.courseId,
       courseTitle: payload.courseTitle,
@@ -554,6 +681,7 @@ export class DownloadManager {
       unitSizesBytes: mergedSizes,
       resolvedSizeUnitIds,
       speedBytesPerSec: 0,
+      averageSpeedBytesPerSec: 0,
     };
     this.broadcastState();
 
@@ -634,7 +762,7 @@ export class DownloadManager {
 
   async pauseQueue() {
     if (!this.session.isRunning) return;
-    this.session = { ...this.session, isPaused: true, speedBytesPerSec: 0 };
+    this.session = { ...this.session, isPaused: true };
     await this.abortAllActiveTransfers(true);
     this.broadcastState();
   }
@@ -653,11 +781,22 @@ export class DownloadManager {
       ...this.session,
       isRunning: false,
       isPaused: false,
-      activeUnitIds: [],
-      speedBytesPerSec: 0,
     };
     await this.abortAllActiveTransfers(false);
     this.queueOrder = [];
+    this.activePayload = null;
+    this.activeDownloadMs = 0;
+    this.lastSampleTime = 0;
+    this.lastSampleBytes = 0;
+    this.session = {
+      ...this.session,
+      isRunning: false,
+      isPaused: false,
+      activeUnitIds: [],
+      items: {},
+      speedBytesPerSec: 0,
+      averageSpeedBytesPerSec: 0,
+    };
     this.broadcastState();
   }
 
@@ -756,9 +895,11 @@ export class DownloadManager {
 
     this.speedSamplerTimer = setInterval(() => {
       const now = Date.now();
-      const elapsedSec = (now - this.lastSampleTime) / 1000;
+      const elapsedMs = now - this.lastSampleTime;
+      const elapsedSec = elapsedMs / 1000;
       if (elapsedSec <= 0.1) return;
 
+      this.activeDownloadMs += elapsedMs;
       const currentBytes = this.computeTotalReceivedBytes();
       const deltaBytes = Math.max(0, currentBytes - this.lastSampleBytes);
       const instantSpeed = deltaBytes / elapsedSec;
@@ -767,6 +908,8 @@ export class DownloadManager {
         this.session.speedBytesPerSec > 0
           ? instantSpeed * 0.45 + this.session.speedBytesPerSec * 0.55
           : instantSpeed;
+      const averageSpeedBytesPerSec =
+        this.activeDownloadMs > 0 ? Math.round((currentBytes / this.activeDownloadMs) * 1000) : 0;
 
       this.lastSampleTime = now;
       this.lastSampleBytes = currentBytes;
@@ -774,6 +917,7 @@ export class DownloadManager {
       this.session = {
         ...this.session,
         speedBytesPerSec: Math.round(smoothed),
+        averageSpeedBytesPerSec,
       };
       this.broadcastState();
     }, 650);
@@ -783,6 +927,18 @@ export class DownloadManager {
     if (this.speedSamplerTimer !== null) {
       clearInterval(this.speedSamplerTimer);
       this.speedSamplerTimer = null;
+      const now = Date.now();
+      if (this.lastSampleTime > 0) {
+        this.activeDownloadMs += Math.max(0, now - this.lastSampleTime);
+        this.lastSampleTime = now;
+      }
+      const totalBytes = this.computeTotalReceivedBytes();
+      const averageSpeedBytesPerSec =
+        this.activeDownloadMs > 0 ? Math.round((totalBytes / this.activeDownloadMs) * 1000) : 0;
+      this.session = {
+        ...this.session,
+        averageSpeedBytesPerSec,
+      };
     }
   }
 
@@ -1195,18 +1351,27 @@ export class DownloadManager {
         quizAudioUrl = pickAudioDownloadUrl(audioData);
       }
 
-      const [fontFaceCss, theme] = await Promise.all([
+      const quizImageUrls = extractQuizImageUrls(detailsRes.data, questionsRes.data);
+      const [fontFaceCss, theme, inlineImages] = await Promise.all([
         this.getEmbeddedFontCss(),
         this.loadSavedTheme(),
+        this.inlineHtmlImages(quizImageUrls),
       ]);
+
+      const courseSlug = this.resolveUnitCourseSlug(payload);
+      const examUrl = buildMaktabUnitUrl(courseSlug, unitId);
 
       const html = generateQuizHtml({
         courseTitle: payload.courseTitle,
         chapterTitle: currentItem.chapterTitle,
         unitTitle: currentItem.unitTitle,
+        unitId,
+        courseSlug,
+        examUrl,
         details: detailsRes.data,
         questionsData: questionsRes.data,
         audioUrl: quizAudioUrl,
+        inlineImages,
         fontFaceCss,
         theme,
       });
@@ -1235,8 +1400,11 @@ export class DownloadManager {
     }
 
     const extractedFiles = extractUnitFiles(detailsRes.data);
-    const shouldSaveHtml =
-      extractedFiles.length === 0 || hasMeaningfulLessonText(detailsRes.data.description);
+    const shouldSaveHtml = shouldSaveLessonHtml(
+      currentItem.unitType,
+      detailsRes.data.description,
+      extractedFiles.length,
+    );
 
     // If the lesson/PDF page only wraps a direct file link (e.g. a PDF), download the file directly without a wrapper HTML.
     if (!shouldSaveHtml && extractedFiles.length === 1) {
@@ -1287,18 +1455,27 @@ export class DownloadManager {
 
     let totalBytes = 0;
     if (shouldSaveHtml) {
-      const [fontFaceCss, theme] = await Promise.all([
+      const lessonImageUrls = extractImageUrlsFromHtml(detailsRes.data.description);
+      const [fontFaceCss, theme, inlineImages] = await Promise.all([
         this.getEmbeddedFontCss(),
         this.loadSavedTheme(),
+        this.inlineHtmlImages(lessonImageUrls),
       ]);
+
+      const courseSlug = this.resolveUnitCourseSlug(payload);
+      const unitUrl = buildMaktabUnitUrl(courseSlug, unitId);
 
       const html = generateLessonHtml({
         courseTitle: payload.courseTitle,
         chapterTitle: currentItem.chapterTitle,
         unitTitle: currentItem.unitTitle,
         unitType: currentItem.unitType,
+        unitId,
+        courseSlug,
+        unitUrl,
         details: detailsRes.data,
         resources: detailsRes.data.resources,
+        inlineImages,
         fontFaceCss,
         theme,
       });
@@ -1377,145 +1554,6 @@ export class DownloadManager {
       status: 'failed',
       error: lastError,
     });
-  }
-
-  /** Extracts direct CDN links for selected units so users can import them into download managers. */
-  async exportDownloadLinks(payload: ExportLinksPayload): Promise<ExportLinksResult> {
-    const unitLookup = new Map<
-      number,
-      {
-        chapterOrder: number;
-        chapterTitle: string;
-        unitOrder: number;
-        unitTitle: string;
-        unitType: number;
-      }
-    >();
-
-    for (const ch of payload.chapters) {
-      for (const u of ch.units) {
-        unitLookup.set(u.id, {
-          chapterOrder: ch.order,
-          chapterTitle: ch.title,
-          unitOrder: u.order,
-          unitTitle: u.title,
-          unitType: u.type,
-        });
-      }
-    }
-
-    const orderedTargets = payload.unitIds
-      .map((id) => ({ id, meta: unitLookup.get(id) }))
-      .filter((entry): entry is { id: number; meta: NonNullable<typeof entry.meta> } =>
-        Boolean(entry.meta),
-      );
-
-    const perUnitLinks = new Map<number, ExportedDownloadLink[]>();
-    let skippedUnitCount = 0;
-    let failedUnitCount = 0;
-    let cursor = 0;
-
-    const worker = async () => {
-      while (cursor < orderedTargets.length) {
-        const idx = cursor++;
-        const { id, meta } = orderedTargets[idx];
-        const links: ExportedDownloadLink[] = [];
-
-        try {
-          if (meta.unitType === UNIT_TYPE.VIDEO) {
-            const videoData = await fetchUnitVideoUrls(id);
-            const url = pickDirectMp4Url(videoData, payload.quality);
-            if (url) {
-              links.push({
-                unitId: id,
-                unitTitle: meta.unitTitle,
-                chapterTitle: meta.chapterTitle,
-                kind: 'video',
-                label: 'ویدیو',
-                filename: buildDownloadPath(
-                  payload.courseTitle,
-                  meta.chapterOrder,
-                  meta.chapterTitle,
-                  meta.unitOrder,
-                  meta.unitTitle,
-                  'mp4',
-                ),
-                url,
-              });
-            }
-          } else if (meta.unitType === UNIT_TYPE.AUDIO) {
-            const audioData = await fetchUnitAudioUrl(id);
-            const audioUrl = pickAudioDownloadUrl(audioData);
-            if (audioUrl) {
-              links.push({
-                unitId: id,
-                unitTitle: meta.unitTitle,
-                chapterTitle: meta.chapterTitle,
-                kind: 'audio',
-                label: 'صوت',
-                filename: buildDownloadPath(
-                  payload.courseTitle,
-                  meta.chapterOrder,
-                  meta.chapterTitle,
-                  meta.unitOrder,
-                  meta.unitTitle,
-                  resolveFileExtension(null, audioUrl, 'mp3'),
-                ),
-                url: audioUrl,
-              });
-            }
-          }
-
-          if (payload.includeAttachments || (meta.unitType !== UNIT_TYPE.VIDEO && meta.unitType !== UNIT_TYPE.AUDIO)) {
-            const details = await fetchUnitDetails(id);
-            const files = extractUnitFiles(details);
-            files.forEach((file, rIdx) => {
-              links.push({
-                unitId: id,
-                unitTitle: meta.unitTitle,
-                chapterTitle: meta.chapterTitle,
-                kind: 'attachment',
-                label: file.title,
-                filename: buildAttachmentPath(
-                  payload.courseTitle,
-                  meta.chapterOrder,
-                  meta.chapterTitle,
-                  meta.unitOrder,
-                  meta.unitTitle,
-                  file.title,
-                  rIdx + 1,
-                  file.extension,
-                ),
-                url: file.url,
-              });
-            });
-          }
-
-          if (links.length === 0) {
-            skippedUnitCount += 1;
-          } else {
-            perUnitLinks.set(id, links);
-          }
-        } catch {
-          failedUnitCount += 1;
-        }
-      }
-    };
-
-    const workersCount = Math.min(4, Math.max(1, orderedTargets.length));
-    await Promise.all(Array.from({ length: workersCount }, () => worker()));
-
-    const flattened: ExportedDownloadLink[] = [];
-    for (const target of orderedTargets) {
-      const unitLinks = perUnitLinks.get(target.id);
-      if (unitLinks) flattened.push(...unitLinks);
-    }
-
-    return {
-      links: flattened,
-      skippedUnitCount,
-      failedUnitCount,
-    };
   }
 
   private async processQueueLoop() {

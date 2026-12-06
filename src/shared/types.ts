@@ -92,6 +92,7 @@ export interface DownloadSessionState {
   unitSizesBytes: Record<number, number>;
   resolvedSizeUnitIds: Record<number, boolean>;
   speedBytesPerSec: number;
+  averageSpeedBytesPerSec: number;
 }
 
 export interface CoursePageInfo {
@@ -186,20 +187,4 @@ export interface UnitDetailsResponse {
     remaining_submission_attempts?: number;
     submissions?: unknown[];
   } | null;
-}
-
-export interface ExportedDownloadLink {
-  unitId: number;
-  unitTitle: string;
-  chapterTitle: string;
-  kind: 'video' | 'audio' | 'attachment';
-  label: string;
-  filename: string;
-  url: string;
-}
-
-export interface ExportLinksResult {
-  links: ExportedDownloadLink[];
-  skippedUnitCount: number;
-  failedUnitCount: number;
 }

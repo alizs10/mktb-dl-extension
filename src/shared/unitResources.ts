@@ -1,5 +1,5 @@
 import type { UnitDetailsResponse } from './types';
-import { resolveFileExtension } from './unitTypes';
+import { resolveFileExtension, UNIT_TYPE } from './unitTypes';
 import { toAbsoluteMaktabUrl } from './urlParser';
 
 const DOWNLOADABLE_LINK_EXT_RE =
@@ -76,4 +76,19 @@ export function hasMeaningfulLessonText(description: string | null | undefined):
     .trim();
 
   return withoutLinks.length >= 25;
+}
+
+/**
+ * Determines whether a non-video/audio/quiz unit should save an HTML page.
+ * For text units (`UNIT_TYPE.TEXT`) that already contain downloadable files,
+ * only the file(s) should be downloaded without generating an HTML wrapper.
+ */
+export function shouldSaveLessonHtml(
+  unitType: number,
+  description: string | null | undefined,
+  extractedFilesCount: number,
+): boolean {
+  if (extractedFilesCount === 0) return true;
+  if (unitType === UNIT_TYPE.TEXT) return false;
+  return hasMeaningfulLessonText(description);
 }

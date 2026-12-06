@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "name": "دانلودر مکتب‌خونه",
+  "name": "Aure Maktabkhooneh Downloader",
   "version": "1.0.0",
   "description": "دانلود دوره‌های مکتب‌خونه با دسته‌بندی خودکار پوشه دوره و فصل‌ها",
   "permissions": ["downloads", "storage", "tabs"],
@@ -9,7 +9,7 @@
     "https://*.maktabkhooneh.org/*"
   ],
   "action": {
-    "default_title": "دانلودر مکتب‌خونه",
+    "default_title": "Aure Maktabkhooneh Downloader",
     "default_icon": {
       "16": "icon-16.png",
       "32": "icon-32.png",

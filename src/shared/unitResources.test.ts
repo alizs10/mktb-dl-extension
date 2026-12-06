@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { extractUnitFiles, hasMeaningfulLessonText } from './unitResources';
+import { extractUnitFiles, hasMeaningfulLessonText, shouldSaveLessonHtml } from './unitResources';
+import { UNIT_TYPE } from './unitTypes';
 
 describe('unitResources', () => {
   it('extracts files from structured resources and PDF links embedded in description HTML', () => {
@@ -45,5 +46,15 @@ describe('unitResources', () => {
       hasMeaningfulLessonText('<p>در این تمرین باید برنامه ای بنویسید که اعداد اول را تا ۱۰۰ چاپ کند.</p>'),
     ).toBe(true);
     expect(hasMeaningfulLessonText('<pre>fn main() {}</pre>')).toBe(true);
+  });
+
+  it('skips HTML for TEXT units that have downloadable files even with surrounding description text', () => {
+    const descWithProseAndLink =
+      '<p>برای مطالعه جزوه این بخش فایل زیر را دانلود کنید:</p><p><a href="https://cdn.example.com/notes.pdf">دانلود</a></p>';
+
+    expect(shouldSaveLessonHtml(UNIT_TYPE.TEXT, descWithProseAndLink, 1)).toBe(false);
+    expect(shouldSaveLessonHtml(UNIT_TYPE.TEXT, descWithProseAndLink, 2)).toBe(false);
+    expect(shouldSaveLessonHtml(UNIT_TYPE.TEXT, '<p>متن آموزشی بدون فایل</p>', 0)).toBe(true);
+    expect(shouldSaveLessonHtml(UNIT_TYPE.PROJECT, descWithProseAndLink, 1)).toBe(true);
   });
 });

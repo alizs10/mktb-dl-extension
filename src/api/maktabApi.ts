@@ -144,7 +144,7 @@ export async function inspectCourseContext(tabId: number | null, url: string): P
       title: '',
       userName: null,
       accessState: 'not-course-page',
-      statusMessage: 'برای شروع، وارد صفحه یکی از دوره‌های مکتب‌خونه (/course/...) شوید.',
+      statusMessage: 'برای شروع، وارد صفحه یکی از دوره‌های مکتب‌خونه شوید.',
       chapters: [],
     };
   }

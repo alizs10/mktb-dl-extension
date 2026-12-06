@@ -90,8 +90,6 @@ browser.runtime.onMessage.addListener((rawMessage: unknown) => {
       return manager.clearCompletedCache(msg.courseId).then(() => ({ ok: true }));
     case 'RESOLVE_UNIT_SIZES':
       return manager.resolveUnitSizes(msg.courseId, msg.unitIds, msg.quality).then(() => ({ ok: true }));
-    case 'EXPORT_DOWNLOAD_LINKS':
-      return manager.exportDownloadLinks(msg.payload);
     default:
       return undefined;
   }

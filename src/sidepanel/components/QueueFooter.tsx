@@ -67,22 +67,27 @@ export default function QueueFooter({
 
   let remainingTimeLabel = '';
   if (session.isRunning && !session.isPaused) {
-    if (isCalculatingQueue || !allRemainingKnown || session.speedBytesPerSec <= 0 || queueTotalBytes <= 0) {
+    if (
+      isCalculatingQueue ||
+      !allRemainingKnown ||
+      session.averageSpeedBytesPerSec <= 0 ||
+      queueTotalBytes <= 0
+    ) {
       remainingTimeLabel = 'در حال محاسبه...';
     } else if (remainingBytes <= 0) {
       remainingTimeLabel = 'در حال تکمیل...';
     } else {
-      remainingTimeLabel = formatRemainingTimeFa(remainingBytes / session.speedBytesPerSec);
+      remainingTimeLabel = formatRemainingTimeFa(remainingBytes / session.averageSpeedBytesPerSec);
     }
   }
 
   return (
-    <footer className="shrink-0 z-20 px-3.5 pb-3.5 pt-2.5 border-t border-border/50 bg-background/85 backdrop-blur-md shadow-[0_-8px_24px_-12px_rgba(0,0,0,0.22)]">
+    <footer className="fixed inset-x-0 bottom-0 shrink-0 z-20 px-3.5 pb-3.5 pt-2.5 bg-linear-to-t from-background to-transparent">
       <div className="glass rounded-3xl p-4 space-y-3">
         {total > 0 ? (
           <div className="space-y-2.5">
             <div className="flex-center-between gap-2">
-              <Typography variant="sm" weight="medium" className="truncate">
+              <Typography variant="md" weight="medium" className="truncate">
                 {session.isPaused
                   ? 'صف دانلود متوقف شده'
                   : session.isRunning
@@ -91,17 +96,19 @@ export default function QueueFooter({
                       ? `اتمام با ${toPersianDigits(failed)} خطا`
                       : 'همه دانلودها تکمیل شد'}
               </Typography>
-              <Typography variant="xs" className="text-muted-foreground tabular-nums shrink-0">
+              <Typography variant="sm" className="text-muted-foreground tabular-nums shrink-0">
                 {toPersianDigits(finished)} از {toPersianDigits(total)}
               </Typography>
             </div>
 
-            <ProgressBar value={overallPercent} />
+            <div dir="ltr">
+              <ProgressBar value={overallPercent} />
+            </div>
 
             <div className="flex-center-between gap-x-3 gap-y-1.5 text-muted-foreground flex-wrap pt-0.5">
               <div className="inline-flex items-center gap-1.5">
                 <HardDrive className="size-4.5 text-primary shrink-0" />
-                <Typography variant="xs" className="tabular-nums">
+                <Typography variant="sm" className="tabular-nums">
                   {formatBytes(downloadedBytes)}
                   {isCalculatingQueue
                     ? ' از در حال محاسبه...'
@@ -112,18 +119,18 @@ export default function QueueFooter({
               </div>
               <div className="inline-flex items-center gap-1.5">
                 <Gauge className="size-4.5 text-primary shrink-0" />
-                <Typography variant="xs" className="tabular-nums">
-                  {session.isRunning && !session.isPaused
+                <Typography variant="sm" className="tabular-nums" dir="ltr">
+                  {session.isRunning
                     ? formatSpeed(session.speedBytesPerSec)
-                    : 'متوقف'}
+                    : formatSpeed(session.averageSpeedBytesPerSec)}
                 </Typography>
               </div>
             </div>
 
             {remainingTimeLabel && (
               <div className="flex items-center gap-1.5 text-muted-foreground">
-                <Clock className="size-4 text-primary shrink-0" />
-                <Typography variant="xs" className="tabular-nums">
+                <Clock className="size-4.5 text-primary shrink-0" />
+                <Typography variant="sm" className="tabular-nums">
                   زمان باقیمانده: {remainingTimeLabel}
                 </Typography>
               </div>
@@ -134,7 +141,7 @@ export default function QueueFooter({
           (isCalculatingSelected || selectedKnownBytes > 0) && (
             <div className="flex items-center gap-2 text-muted-foreground">
               <HardDrive className="size-4.5 text-primary shrink-0" />
-              <Typography variant="xs" className="tabular-nums">
+              <Typography variant="sm" className="tabular-nums">
                 حجم موارد انتخابی:{' '}
                 {isCalculatingSelected ? 'در حال محاسبه...' : formatBytes(selectedKnownBytes)}
               </Typography>
@@ -153,7 +160,9 @@ export default function QueueFooter({
                 leftIcon={<Download className="size-5" />}
                 onClick={onStart}
               >
-                شروع دانلود ({toPersianDigits(selectedCount)})
+                <Typography variant="md" weight="medium">
+                  شروع دانلود ({toPersianDigits(selectedCount)})
+                </Typography>
               </Button>
               {failed > 0 && (
                 <Button
@@ -162,7 +171,9 @@ export default function QueueFooter({
                   leftIcon={<RotateCcw className="size-4.5" />}
                   onClick={onRetryFailed}
                 >
-                  تلاش مجدد ({toPersianDigits(failed)})
+                  <Typography variant="md" weight="medium">
+                    تلاش مجدد ({toPersianDigits(failed)})
+                  </Typography>
                 </Button>
               )}
             </>
@@ -176,7 +187,9 @@ export default function QueueFooter({
                   leftIcon={<Play className="size-5" />}
                   onClick={onResume}
                 >
-                  ادامه دانلود
+                  <Typography variant="md" weight="medium">
+                    ادامه دانلود
+                  </Typography>
                 </Button>
               ) : (
                 <Button
@@ -186,7 +199,9 @@ export default function QueueFooter({
                   leftIcon={<Pause className="size-5" />}
                   onClick={onPause}
                 >
-                  توقف موقت
+                  <Typography variant="md" weight="medium">
+                    توقف موقت
+                  </Typography>
                 </Button>
               )}
               <Button

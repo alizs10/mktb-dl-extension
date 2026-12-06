@@ -1,13 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  ClipboardCheck,
-  FileCode2,
-  FileText,
-  Film,
-  Headphones,
-  Laptop,
-  Link2,
+  ListCheck,
+  ListChecks,
   RotateCcw,
+  ListXCorner
 } from 'lucide-react';
 import {
   Badge,
@@ -16,13 +12,15 @@ import {
   Collapsible,
   CollapsiblePanel,
   CollapsibleTrigger,
+  Modal,
+  ModalHeader,
   ProgressBar,
   Typography,
   type BadgeProps,
 } from '@aure/ui';
 import { formatBytes, formatDurationFa, toPersianDigits } from '@/shared/formatters';
 import type { CourseChapter, QueueItemState } from '@/shared/types';
-import { getUnitTypeMeta, summarizeChapterUnits, UNIT_TYPE } from '@/shared/unitTypes';
+import { getUnitTypeMeta, summarizeChapterUnits } from '@/shared/unitTypes';
 import { padIndex } from '@/shared/urlParser';
 
 interface ChapterListProps {
@@ -34,32 +32,12 @@ interface ChapterListProps {
   resolvedSizeUnitIds: Record<number, boolean>;
   isCalculatingSizes: boolean;
   isQueueLocked: boolean;
-  isExportingLinks: boolean;
   onToggleUnit: (unitId: number) => void;
   onToggleChapter: (chapter: CourseChapter) => void;
-  onSelectAll: () => void;
+  onSelectUnits: (unitIds: number[]) => void;
   onClearAll: () => void;
   onChapterVisible: (unitIds: number[]) => void;
   onRetryUnit: (unitId: number) => void;
-  onExportSelectedLinks: (unitIds: number[], label: string) => void;
-}
-
-function renderUnitTypeIcon(type: number) {
-  const cls = 'size-5 text-muted-foreground shrink-0';
-  switch (type) {
-    case UNIT_TYPE.VIDEO:
-      return <Film className={cls} />;
-    case UNIT_TYPE.AUDIO:
-      return <Headphones className={cls} />;
-    case UNIT_TYPE.QUIZ:
-      return <ClipboardCheck className={cls} />;
-    case UNIT_TYPE.PROJECT:
-      return <FileCode2 className={cls} />;
-    case UNIT_TYPE.ONLINE_PROJECT:
-      return <Laptop className={cls} />;
-    default:
-      return <FileText className={cls} />;
-  }
 }
 
 function chapterHasDownloadingUnit(
@@ -100,6 +78,27 @@ function getStatusBadge(
   return null;
 }
 
+function buildUnitTypeGroups(units: CourseChapter['units']) {
+  const map = new Map<
+    string,
+    { type: number; label: string; unitIds: number[] }
+  >();
+  for (const unit of units) {
+    const meta = getUnitTypeMeta(unit.type, unit.typeDisplay);
+    const existing = map.get(meta.label);
+    if (existing) {
+      existing.unitIds.push(unit.id);
+    } else {
+      map.set(meta.label, {
+        type: unit.type,
+        label: meta.label,
+        unitIds: [unit.id],
+      });
+    }
+  }
+  return Array.from(map.values());
+}
+
 export default function ChapterList({
   chapters,
   selectedUnitIds,
@@ -109,24 +108,20 @@ export default function ChapterList({
   resolvedSizeUnitIds,
   isCalculatingSizes,
   isQueueLocked,
-  isExportingLinks,
   onToggleUnit,
   onToggleChapter,
-  onSelectAll,
+  onSelectUnits,
   onClearAll,
   onChapterVisible,
   onRetryUnit,
-  onExportSelectedLinks,
 }: ChapterListProps) {
+  const [selectModalTarget, setSelectModalTarget] = useState<'all' | number | null>(null);
   const [expandedIds, setExpandedIds] = useState<Record<number, boolean>>(() => {
     const initial: Record<number, boolean> = {};
     for (const ch of chapters) {
       if (chapterHasDownloadingUnit(ch, queueItems)) {
         initial[ch.id] = true;
       }
-    }
-    if (Object.keys(initial).length === 0 && chapters[0]) {
-      initial[chapters[0].id] = true;
     }
     return initial;
   });
@@ -158,16 +153,34 @@ export default function ChapterList({
         }
         return next;
       });
-      return;
-    }
-
-    const first = chapters[0];
-    if (first && currentDownloadingIds.size === 0) {
-      setExpandedIds((prev) => (Object.keys(prev).length === 0 ? { [first.id]: true } : prev));
     }
   }, [chapters, queueItems]);
 
-  const totalUnits = chapters.reduce((acc, c) => acc + c.units.length, 0);
+  const allUnitIds = chapters.flatMap((c) => c.units.map((u) => u.id));
+  const totalUnits = allUnitIds.length;
+
+  const targetChapter =
+    typeof selectModalTarget === 'number'
+      ? (chapters.find((c) => c.id === selectModalTarget) ?? null)
+      : null;
+  const modalUnits = targetChapter
+    ? targetChapter.units
+    : chapters.flatMap((c) => c.units);
+  const modalUnitIds = modalUnits.map((u) => u.id);
+  const modalTotalUnits = modalUnitIds.length;
+  const unitTypeGroups = buildUnitTypeGroups(modalUnits);
+  const modalTitle = targetChapter
+    ? `انتخاب محتوای فصل ${toPersianDigits(padIndex(targetChapter.order))}`
+    : 'انتخاب محتوا';
+
+  const toggleUnitsSelection = (unitIds: number[], shouldDeselect: boolean) => {
+    const next = new Set(selectedUnitIds);
+    for (const id of unitIds) {
+      if (shouldDeselect) next.delete(id);
+      else next.add(id);
+    }
+    onSelectUnits(Array.from(next));
+  };
 
   const toggleExpand = (chapter: CourseChapter) => {
     const nextOpen = !expandedIds[chapter.id];
@@ -184,26 +197,29 @@ export default function ChapterList({
   return (
     <section className="space-y-3">
       <div className="flex-center-between gap-2 flex-wrap px-1">
-        <Typography variant="sm" weight="semibold" className="text-muted-foreground">
-          سرفصل‌ها ({toPersianDigits(selectedUnitIds.size)} از {toPersianDigits(totalUnits)} انتخاب شده)
+        <Typography variant="md" weight="semibold" className="text-muted-foreground">
+          سرفصل‌ها
         </Typography>
-        <div className="flex items-center gap-1.5 flex-wrap">
+        <div className="flex items-center gap-0.5 flex-wrap">
           <Button
-            size="xs"
+            size="sm"
             variant="ghost"
-            leftIcon={<Link2 className="size-3.5" />}
-            disabled={allSelectedOrderedIds.length === 0 || isExportingLinks}
-            onClick={() =>
-              onExportSelectedLinks(allSelectedOrderedIds, 'لینک‌های انتخاب‌شده دوره')
-            }
+            leftIcon={<ListCheck className="size-4" />}
+            disabled={isQueueLocked || totalUnits === 0}
+            onClick={() => setSelectModalTarget('all')}
           >
-            خروجی لینک
+            <Typography variant="sm">
+              انتخاب {`(${toPersianDigits(allSelectedOrderedIds.length)}/${toPersianDigits(totalUnits)})`}
+            </Typography>
           </Button>
-          <Button size="xs" variant="ghost" disabled={isQueueLocked} onClick={onSelectAll}>
-            انتخاب همه
-          </Button>
-          <Button size="xs" variant="ghost" disabled={isQueueLocked} onClick={onClearAll}>
-            هیچ‌کدام
+          <Button
+            size="sm"
+            variant="ghost"
+            leftIcon={<ListXCorner className="size-4" />}
+            disabled={isQueueLocked} onClick={onClearAll}>
+            <Typography variant="sm">
+              هیچ‌کدام
+            </Typography>
           </Button>
         </div>
       </div>
@@ -213,9 +229,6 @@ export default function ChapterList({
           const isOpen = !!expandedIds[chapter.id];
           const allSelected =
             chapter.units.length > 0 && chapter.units.every((u) => selectedUnitIds.has(u.id));
-          const chapterSelectedIds = chapter.units
-            .filter((u) => selectedUnitIds.has(u.id))
-            .map((u) => u.id);
           const chapterSizeBytes = chapter.units.reduce(
             (sum, u) => sum + (queueItems[u.id]?.totalBytes || unitSizesBytes[u.id] || 0),
             0,
@@ -244,10 +257,10 @@ export default function ChapterList({
 
                 <CollapsibleTrigger className="flex-1 min-w-0 p-0 text-start">
                   <div className="min-w-0">
-                    <Typography variant="sm" weight="semibold" dir="auto" className="block truncate">
-                      {toPersianDigits(padIndex(chapter.order))} — {chapter.title}
+                    <Typography variant="md" weight="semibold" dir="rtl" className="block truncate text-start">
+                      {toPersianDigits(padIndex(chapter.order))}- {chapter.title}
                     </Typography>
-                    <Typography variant="xs" className="text-muted-foreground">
+                    <Typography variant="sm" className="text-muted-foreground">
                       {chapterSummary}
                       {!isChapterSizeReady && isCalculatingSizes
                         ? ' • در حال محاسبه حجم...'
@@ -258,18 +271,20 @@ export default function ChapterList({
                   </div>
                 </CollapsibleTrigger>
 
-                <Button
-                  size="icon-xs"
-                  variant="ghost"
-                  disabled={chapterSelectedIds.length === 0 || isExportingLinks}
-                  title="خروجی لینک‌های انتخاب‌شده این فصل"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onExportSelectedLinks(chapterSelectedIds, chapter.title);
-                  }}
-                >
-                  <Link2 className="size-4" />
-                </Button>
+                <div className="flex items-center gap-0.5 shrink-0">
+                  <Button
+                    size="icon-sm"
+                    variant="ghost"
+                    disabled={isQueueLocked || chapter.units.length === 0}
+                    title="انتخاب محتوای این فصل"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setSelectModalTarget(chapter.id);
+                    }}
+                  >
+                    <ListCheck className="size-4.5" />
+                  </Button>
+                </div>
               </div>
 
               <CollapsiblePanel className="border-t border-border/40">
@@ -295,37 +310,37 @@ export default function ChapterList({
                       >
                         <div className="flex items-center gap-3">
                           <Checkbox
-                            size="sm"
+                            size="md"
                             checked={checked}
                             disabled={isQueueLocked}
                             onChange={() => onToggleUnit(unit.id)}
                           />
 
-                          {renderUnitTypeIcon(unit.type)}
-
                           <div className="flex-1 min-w-0">
-                            <Typography variant="sm" weight="medium" dir="auto" className="block truncate">
-                              {toPersianDigits(padIndex(unit.order))}. {unit.title}
-                            </Typography>
-                            <div className="flex items-center gap-1.5 text-muted-foreground flex-wrap mt-0.5">
-                              <Badge variant={typeMeta.badgeVariant} size="xs">
-                                {typeMeta.label}
-                              </Badge>
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <Typography variant="md" weight="medium" dir="rtl" className="text-start truncate">
+                                {toPersianDigits(padIndex(unit.order))}. {unit.title}
+                              </Typography>
                               {duration && (
-                                <Typography variant="xxs" className="tabular-nums">
+                                <Typography variant="sm" className="text-muted-foreground tabular-nums shrink-0">
                                   {duration}
                                 </Typography>
                               )}
+                            </div>
+                            <div className="flex items-center gap-1.5 text-muted-foreground flex-wrap mt-0.5">
+                              <Badge variant={typeMeta.badgeVariant} size='sm'>
+                                {typeMeta.label}
+                              </Badge>
                               {itemSizeBytes > 0 && (
-                                <Typography variant="xxs" className="tabular-nums">
-                                  • {formatBytes(itemSizeBytes)}
+                                <Typography variant="sm" className="tabular-nums">
+                                  {formatBytes(itemSizeBytes)}
                                 </Typography>
                               )}
                             </div>
                           </div>
 
                           {badge && (
-                            <Badge variant={badge.variant} size="xs" className="shrink-0">
+                            <Badge variant={badge.variant} size="sm" className="shrink-0">
                               {badge.label}
                             </Badge>
                           )}
@@ -333,14 +348,15 @@ export default function ChapterList({
 
                         {isDownloading && (
                           <div className="pr-10 space-y-1.5">
-                            <ProgressBar
-                              size="sm"
-                              showThumb={false}
-                              value={qItem?.progressPct ?? 0}
-                            />
+                            <div dir="ltr">
+                              <ProgressBar
+                                size="md"
+                                value={qItem?.progressPct ?? 0}
+                              />
+                            </div>
                             {qItem && qItem.totalBytes > 0 && (
                               <div className="text-muted-foreground">
-                                <Typography variant="xxs" className="tabular-nums">
+                                <Typography variant="xs" className="tabular-nums">
                                   {formatBytes(qItem.bytesReceived)} از {formatBytes(qItem.totalBytes)}
                                 </Typography>
                               </div>
@@ -352,22 +368,24 @@ export default function ChapterList({
                           <div className="pr-10 flex items-center justify-between gap-2 flex-wrap">
                             {qItem.error && (
                               <Typography
-                                variant="xxs"
+                                variant="xs"
                                 className="text-destructive leading-snug flex-1 min-w-0"
                               >
                                 {qItem.error}
                               </Typography>
                             )}
                             <Button
-                              size="xs"
+                              size="sm"
                               variant="destructive"
-                              leftIcon={<RotateCcw className="size-4" />}
+                              leftIcon={<RotateCcw className="size-4.5" />}
                               onClick={(e) => {
                                 e.stopPropagation();
                                 onRetryUnit(unit.id);
                               }}
                             >
-                              تلاش مجدد
+                              <Typography variant="sm" weight="medium">
+                                تلاش مجدد
+                              </Typography>
                             </Button>
                           </div>
                         )}
@@ -380,6 +398,100 @@ export default function ChapterList({
           );
         })}
       </div>
-    </section>
+
+      <Modal
+        open={selectModalTarget !== null}
+        onClose={() => setSelectModalTarget(null)}
+        size="md"
+        className="rounded-3xl glass bg-(--aure-overlay-background)! p-4 md:p-5"
+      >
+        <ModalHeader title={modalTitle} onClose={() => setSelectModalTarget(null)} />
+
+        <div className="mt-3 space-y-2">
+          {(() => {
+            const allSelected =
+              modalTotalUnits > 0 && modalUnitIds.every((id) => selectedUnitIds.has(id));
+            return (
+              <button
+                type="button"
+                disabled={isQueueLocked || modalTotalUnits === 0}
+                onClick={() => toggleUnitsSelection(modalUnitIds, allSelected)}
+                className={`w-full glass-sm flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-2xl text-start transition-colors cursor-pointer`}
+              >
+                <span className="flex items-center gap-2.5 min-w-0">
+                  <Checkbox
+                    size="md"
+                    checked={allSelected}
+                    disabled={isQueueLocked || modalTotalUnits === 0}
+                    onChange={() => { }}
+                    className="pointer-events-none"
+                  />
+                  <ListChecks className="size-5 text-muted-foreground shrink-0" />
+                  <Typography variant="md" weight="medium">
+                    انتخاب همه
+                  </Typography>
+                </span>
+                <Badge variant={'secondary'} size="sm">
+                  {toPersianDigits(modalTotalUnits)} مورد
+                </Badge>
+              </button>
+            );
+          })()}
+
+          {unitTypeGroups.length > 0 && (
+            <div className="pt-1 space-y-2">
+              <Typography variant="sm" className="text-muted-foreground block px-1">
+                انتخاب بر اساس نوع
+              </Typography>
+
+              {unitTypeGroups.map((group) => {
+                const isGroupSelected =
+                  group.unitIds.length > 0 &&
+                  group.unitIds.every((id) => selectedUnitIds.has(id));
+
+                return (
+                  <button
+                    key={group.label}
+                    type="button"
+                    disabled={isQueueLocked}
+                    onClick={() => toggleUnitsSelection(group.unitIds, isGroupSelected)}
+                    className={`w-full glass-sm flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-2xl text-start transition-colors cursor-pointer`}
+                  >
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <Checkbox
+                        size="md"
+                        checked={isGroupSelected}
+                        disabled={isQueueLocked}
+                        onChange={() => { }}
+                        className="pointer-events-none"
+                      />
+                      <Typography variant="md" weight="medium">
+                        {group.label}
+                      </Typography>
+                    </span>
+                    <Badge variant={'secondary'} size="sm">
+                      {toPersianDigits(group.unitIds.length)} مورد
+                    </Badge>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          <div className="pt-2">
+            <Button
+              size="md"
+              variant="primary"
+              className="w-full"
+              onClick={() => setSelectModalTarget(null)}
+            >
+              <Typography variant="md" weight="medium">
+                تایید
+              </Typography>
+            </Button>
+          </div>
+        </div>
+      </Modal>
+    </section >
   );
 }

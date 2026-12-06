@@ -4,24 +4,18 @@ import { Toaster, toast } from '@aure/ui';
 import { useSettingsStore } from '@/stores/useSettingsStore';
 import { toPersianDigits } from '@/shared/formatters';
 import { getQualityLabel } from '@/shared/quality';
-import {
-  isExerciseOrQuizUnit,
-  isTextOrAudioUnit,
-  isUnitIncludedBySettings,
-} from '@/shared/unitTypes';
+import { isUnitIncludedBySettings } from '@/shared/unitTypes';
 import type { BackgroundCommand, BackgroundEvent } from '@/shared/messages';
 import type {
   CourseChapter,
   CourseContext,
   DownloadSessionState,
-  ExportLinksResult,
 } from '@/shared/types';
 import StatusHeader from './components/StatusHeader';
 import CourseSummaryCard from './components/CourseSummaryCard';
 import SettingsPanel from './components/SettingsPanel';
 import ChapterList from './components/ChapterList';
 import QueueFooter from './components/QueueFooter';
-import ExportLinksModal from './components/ExportLinksModal';
 
 const EMPTY_CONTEXT: CourseContext = {
   tabId: null,
@@ -47,6 +41,7 @@ const EMPTY_SESSION: DownloadSessionState = {
   unitSizesBytes: {},
   resolvedSizeUnitIds: {},
   speedBytesPerSec: 0,
+  averageSpeedBytesPerSec: 0,
 };
 
 function sendCommand(cmd: BackgroundCommand) {
@@ -62,10 +57,6 @@ export default function App() {
   const [session, setSession] = useState<DownloadSessionState>(EMPTY_SESSION);
   const [selectedUnitIds, setSelectedUnitIds] = useState<Set<number>>(new Set());
   const [isRefreshing, setIsRefreshing] = useState(false);
-  const [exportModalOpen, setExportModalOpen] = useState(false);
-  const [exportModalTitle, setExportModalTitle] = useState('');
-  const [isExportingLinks, setIsExportingLinks] = useState(false);
-  const [exportResult, setExportResult] = useState<ExportLinksResult | null>(null);
   const autoSelectedCourseIdRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -258,28 +249,12 @@ export default function App() {
     });
   };
 
-  const handleSelectAll = () => {
-    const allIds = courseContext.chapters.flatMap((ch) => ch.units.map((u) => u.id));
-    setSelectedUnitIds(new Set(allIds));
+  const handleSelectUnits = (unitIds: number[]) => {
+    setSelectedUnitIds(new Set(unitIds));
   };
 
   const handleClearAll = () => {
     setSelectedUnitIds(new Set());
-  };
-
-  const syncCategorySelection = (predicate: (type: number) => boolean, include: boolean) => {
-    setSelectedUnitIds((prev) => {
-      const next = new Set(prev);
-      for (const ch of courseContext.chapters) {
-        for (const u of ch.units) {
-          if (predicate(u.type)) {
-            if (include) next.add(u.id);
-            else next.delete(u.id);
-          }
-        }
-      }
-      return next;
-    });
   };
 
   const handleStart = async () => {
@@ -288,6 +263,7 @@ export default function App() {
       type: 'START_QUEUE',
       payload: {
         courseId: courseContext.courseId,
+        courseSlug: courseContext.slug,
         courseTitle: courseContext.title,
         unitIds: orderedSelectedIds,
         chapters: courseContext.chapters,
@@ -309,44 +285,55 @@ export default function App() {
     toast.info('سابقه دانلودهای این دوره پاک شد');
   };
 
-  const handleExportLinks = async (unitIds: number[], title: string) => {
-    if (!courseContext.courseId || unitIds.length === 0) return;
-    setExportModalTitle(title);
-    setExportResult(null);
-    setIsExportingLinks(true);
-    setExportModalOpen(true);
-    try {
-      const res = (await sendCommand({
-        type: 'EXPORT_DOWNLOAD_LINKS',
-        payload: {
-          courseId: courseContext.courseId,
-          courseTitle: courseContext.title,
-          unitIds,
-          chapters: courseContext.chapters,
-          quality: settings.quality,
-          includeAttachments: settings.downloadAttachments,
-        },
-      })) as ExportLinksResult | undefined;
-      setExportResult(res ?? { links: [], skippedUnitCount: unitIds.length, failedUnitCount: 0 });
-    } catch {
-      toast.error('خطا در دریافت لینک‌های دانلود');
-      setExportModalOpen(false);
-    } finally {
-      setIsExportingLinks(false);
-    }
-  };
+  const rootRef = useRef<HTMLDivElement>(null);
+  const [fixedOffsets, setFixedOffsets] = useState({ top: 72, bottom: 0 });
+  const isReady = courseContext.accessState === 'ready';
+
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root) return;
+
+    const updateOffsets = () => {
+      const headerEl = root.querySelector(':scope > header');
+      const footerEl = root.querySelector(':scope > footer');
+      setFixedOffsets({
+        top: headerEl instanceof HTMLElement ? headerEl.offsetHeight : 72,
+        bottom: footerEl instanceof HTMLElement ? footerEl.offsetHeight : 0,
+      });
+    };
+
+    updateOffsets();
+
+    const observer = new ResizeObserver(updateOffsets);
+    const headerEl = root.querySelector(':scope > header');
+    const footerEl = root.querySelector(':scope > footer');
+    if (headerEl) observer.observe(headerEl);
+    if (footerEl) observer.observe(footerEl);
+
+    return () => observer.disconnect();
+  }, [isReady]);
 
   const completedCount = Object.keys(activeSessionForThisCourse.completedUnitIds).length;
 
   return (
-    <div dir="rtl" className="relative h-dvh flex flex-col overflow-hidden">
-      <main className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-3.5 p-3.5">
-        <StatusHeader
-          accessState={courseContext.accessState}
-          onRefresh={() => void handleRefresh()}
-          isRefreshing={isRefreshing}
-        />
+    <div ref={rootRef} dir="rtl" className="relative h-dvh flex flex-col overflow-hidden">
+      <StatusHeader
+        onRefresh={() => void handleRefresh()}
+        isRefreshing={isRefreshing}
+        userName={
+          isReady
+            ? (courseContext.userName ?? 'کاربر وارد شده')
+            : undefined
+        }
+      />
 
+      <main
+        className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-3.5 px-3.5"
+        style={{
+          paddingTop: fixedOffsets.top + 14,
+          paddingBottom: fixedOffsets.bottom > 0 ? fixedOffsets.bottom + 4 : 14,
+        }}
+      >
         <CourseSummaryCard
           context={courseContext}
           knownTotalBytes={knownCourseTotalBytes}
@@ -360,12 +347,6 @@ export default function App() {
               disabled={activeSessionForThisCourse.isRunning}
               completedCount={completedCount}
               onClearCompletedCache={() => void handleClearCache()}
-              onExercisesSettingChange={(checked) =>
-                syncCategorySelection(isExerciseOrQuizUnit, checked)
-              }
-              onTextsAndAudioSettingChange={(checked) =>
-                syncCategorySelection(isTextOrAudioUnit, checked)
-              }
             />
 
             <ChapterList
@@ -378,10 +359,9 @@ export default function App() {
               resolvedSizeUnitIds={activeSessionForThisCourse.resolvedSizeUnitIds}
               isCalculatingSizes={isCourseCalculatingSizes}
               isQueueLocked={activeSessionForThisCourse.isRunning}
-              isExportingLinks={isExportingLinks}
               onToggleUnit={handleToggleUnit}
               onToggleChapter={handleToggleChapter}
-              onSelectAll={handleSelectAll}
+              onSelectUnits={handleSelectUnits}
               onClearAll={handleClearAll}
               onChapterVisible={handleResolveUnitSizes}
               onRetryUnit={(unitId) => {
@@ -391,6 +371,7 @@ export default function App() {
                   unitId,
                   payload: {
                     courseId: courseContext.courseId,
+                    courseSlug: courseContext.slug,
                     courseTitle: courseContext.title,
                     chapters: courseContext.chapters,
                     quality: settings.quality,
@@ -401,7 +382,6 @@ export default function App() {
                   },
                 });
               }}
-              onExportSelectedLinks={(unitIds, label) => void handleExportLinks(unitIds, label)}
             />
           </>
         )}
@@ -425,6 +405,7 @@ export default function App() {
               type: 'RETRY_FAILED',
               payload: {
                 courseId: courseContext.courseId,
+                courseSlug: courseContext.slug,
                 courseTitle: courseContext.title,
                 chapters: courseContext.chapters,
                 quality: settings.quality,
@@ -437,15 +418,6 @@ export default function App() {
           }}
         />
       )}
-
-      <ExportLinksModal
-        open={exportModalOpen}
-        title={exportModalTitle}
-        courseTitle={courseContext.title}
-        isLoading={isExportingLinks}
-        result={exportResult}
-        onClose={() => setExportModalOpen(false)}
-      />
 
       <Toaster />
     </div>

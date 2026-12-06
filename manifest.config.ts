@@ -33,7 +33,7 @@ export function getManifest(target: TargetBrowser) {
     browser_action: base.action,
     sidebar_action: {
       default_panel: 'sidepanel.html',
-      default_title: 'دانلودر مکتب‌خونه',
+      default_title: 'Aure Maktabkhooneh Downloader',
       default_icon: {
         '16': 'icon-16.png',
         '32': 'icon-32.png',

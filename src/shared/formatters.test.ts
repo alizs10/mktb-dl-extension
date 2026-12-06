@@ -16,7 +16,7 @@ describe('Persian formatters', () => {
     expect(formatBytes(0)).toBe('۰ بایت');
     expect(formatBytes(512 * 1024)).toBe('۵۱۲ کیلوبایت');
     expect(formatBytes(42.5 * 1024 * 1024)).toBe('۴۲.۵ مگابایت');
-    expect(formatSpeed(2.5 * 1024 * 1024)).toBe('۲.۵۰ مگابایت/ثانیه');
+    expect(formatSpeed(2.5 * 1024 * 1024)).toBe('۲.۵۰ MB/s');
   });
 
   it('formats durations in mm:ss Persian digits', () => {

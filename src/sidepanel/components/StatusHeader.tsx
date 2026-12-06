@@ -1,54 +1,53 @@
-import { RefreshCw } from 'lucide-react';
-import { Badge, Button, Typography, type BadgeProps } from '@aure/ui';
+import { RefreshCw, User } from 'lucide-react';
+import { Button, Typography } from '@aure/ui';
 import ThemeToggle from '@/components/common/ThemeToggle';
-import type { AccessState } from '@/shared/types';
-
-const STATUS_BADGE: Record<AccessState, { label: string; variant: BadgeProps['variant'] }> = {
-  idle: { label: 'در انتظار', variant: 'secondary' },
-  'not-course-page': { label: 'صفحه دوره باز نیست', variant: 'secondary' },
-  checking: { label: 'در حال بررسی...', variant: 'default' },
-  unauthenticated: { label: 'نیاز به ورود', variant: 'warning' },
-  'no-access': { label: 'بدون دسترسی', variant: 'destructive' },
-  ready: { label: 'دسترسی تایید شد', variant: 'success' },
-  error: { label: 'خطا', variant: 'destructive' },
-};
 
 interface StatusHeaderProps {
-  accessState: AccessState;
   onRefresh: () => void;
   isRefreshing: boolean;
+  userName?: string;
 }
 
 export default function StatusHeader({
-  accessState,
   onRefresh,
   isRefreshing,
+  userName,
 }: StatusHeaderProps) {
-  const badge = STATUS_BADGE[accessState];
-
   return (
-    <header className="glass rounded-3xl px-4 py-3 flex-center-between gap-2">
-      <div className="flex flex-col gap-1.5 min-w-0">
-        <Typography variant="md" weight="bold" className="truncate">
+    <header className="fixed inset-x-0 top-0 shrink-0 z-20 px-3.5 pt-3.5 bg-linear-to-b from-background to-transparent">
+      <div className="glass rounded-3xl px-4 py-3 flex-center-between gap-2">
+        <Typography variant="lg" weight="bold" className="truncate">
           دانلودر مکتب‌خونه
         </Typography>
-        <Badge variant={badge.variant} size="sm" withDot className="w-fit">
-          {badge.label}
-        </Badge>
-      </div>
 
-      <div className="flex items-center gap-1.5 shrink-0">
-        <Button
-          size="icon-sm"
-          variant="ghost"
-          onClick={onRefresh}
-          title="بروزرسانی وضعیت تب فعال"
-          aria-label="بروزرسانی وضعیت تب فعال"
-        >
-          <RefreshCw className={`size-5 ${isRefreshing ? 'animate-spin' : ''}`} />
-        </Button>
+        <div className="flex items-center gap-1.5 shrink-0">
 
-        <ThemeToggle />
+          {userName && (
+            <Button
+              size="md"
+              variant="muted"
+              leftIcon={<User className="size-4.5 shrink-0" />}
+              className="max-w-36 pointer-events-none"
+              tabIndex={-1}
+            >
+              <Typography variant="sm" weight="medium" className="truncate">
+                {userName}
+              </Typography>
+            </Button>
+          )}
+
+          <Button
+            size="icon"
+            variant="ghost"
+            onClick={onRefresh}
+            title="بروزرسانی وضعیت تب فعال"
+            aria-label="بروزرسانی وضعیت تب فعال"
+          >
+            <RefreshCw className={`size-5 ${isRefreshing ? 'animate-spin' : ''}`} />
+          </Button>
+
+          <ThemeToggle />
+        </div>
       </div>
     </header>
   );

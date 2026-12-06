@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   buildAttachmentPath,
   buildDownloadPath,
+  buildMaktabUnitUrl,
   padIndex,
   parseCourseUrl,
   sanitizePathSegment,
@@ -73,5 +74,16 @@ describe('sanitizePathSegment & buildDownloadPath', () => {
     expect(toAbsoluteMaktabUrl('https://cdn.example.com/a.mp3')).toBe(
       'https://cdn.example.com/a.mp3',
     );
+  });
+
+  it('builds canonical Maktabkhooneh LMS unit URLs from course slug and unit id', () => {
+    expect(buildMaktabUnitUrl('python-intro-mk901', 37993)).toBe(
+      'https://maktabkhooneh.org/lms/course/python-intro-mk901/unit/37993/',
+    );
+    expect(buildMaktabUnitUrl('دوره-تست-mk12', 45)).toBe(
+      'https://maktabkhooneh.org/lms/course/%D8%AF%D9%88%D8%B1%D9%87-%D8%AA%D8%B3%D8%AA-mk12/unit/45/',
+    );
+    expect(buildMaktabUnitUrl(null, 45)).toBeNull();
+    expect(buildMaktabUnitUrl('python-intro-mk901', 0)).toBeNull();
   });
 });

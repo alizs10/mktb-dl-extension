@@ -15,6 +15,24 @@ export function toAbsoluteMaktabUrl(rawUrl: string): string {
   }
 }
 
+/** Builds the canonical Maktabkhooneh LMS URL for a specific course unit/exam. */
+export function buildMaktabUnitUrl(
+  courseSlug: string | null | undefined,
+  unitId: number | null | undefined,
+): string | null {
+  const cleanSlug = typeof courseSlug === 'string' ? courseSlug.trim() : '';
+  if (!cleanSlug || typeof unitId !== 'number' || !Number.isFinite(unitId) || unitId <= 0) {
+    return null;
+  }
+  let decoded = cleanSlug;
+  try {
+    decoded = decodeURIComponent(cleanSlug);
+  } catch {
+    // Keep raw slug if not valid percent-encoding
+  }
+  return `${MAKTAB_BASE_URL}/lms/course/${encodeURIComponent(decoded)}/unit/${Math.trunc(unitId)}/`;
+}
+
 /** Checks if a browser tab URL is inside a Maktabkhooneh course directory. */
 export function parseCourseUrl(rawUrl: string): CoursePageInfo {
   try {

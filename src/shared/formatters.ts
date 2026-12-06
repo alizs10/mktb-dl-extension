@@ -16,12 +16,12 @@ export function formatBytes(bytes: number): string {
 }
 
 export function formatSpeed(bytesPerSec: number): string {
-  if (!Number.isFinite(bytesPerSec) || bytesPerSec <= 0) return '۰ کیلوبایت/ثانیه';
-  if (bytesPerSec < 1024) return `${toPersianDigits(Math.round(bytesPerSec))} بایت/ثانیه`;
+  if (!Number.isFinite(bytesPerSec) || bytesPerSec <= 0) return '۰ KB/s';
+  if (bytesPerSec < 1024) return `${toPersianDigits(Math.round(bytesPerSec))} B/s`;
   const kb = bytesPerSec / 1024;
-  if (kb < 1024) return `${toPersianDigits(kb.toFixed(0))} کیلوبایت/ثانیه`;
+  if (kb < 1024) return `${toPersianDigits(kb.toFixed(0))} KB/s`;
   const mb = kb / 1024;
-  return `${toPersianDigits(mb.toFixed(2))} مگابایت/ثانیه`;
+  return `${toPersianDigits(mb.toFixed(2))} MB/s`;
 }
 
 export function formatDurationFa(seconds: number): string {

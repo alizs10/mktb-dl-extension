@@ -2,6 +2,7 @@ import type { CourseContext, DownloadSessionState, QualityOption } from './types
 
 export interface StartQueuePayload {
   courseId: number;
+  courseSlug?: string | null;
   courseTitle: string;
   unitIds: number[];
   chapters: CourseContext['chapters'];
@@ -10,15 +11,6 @@ export interface StartQueuePayload {
   downloadAttachments: boolean;
   skipExisting: boolean;
   maxConcurrent: number;
-}
-
-export interface ExportLinksPayload {
-  courseId: number;
-  courseTitle: string;
-  unitIds: number[];
-  chapters: CourseContext['chapters'];
-  quality: QualityOption;
-  includeAttachments: boolean;
 }
 
 export type BackgroundCommand =
@@ -36,10 +28,6 @@ export type BackgroundCommand =
       courseId: number;
       unitIds: number[];
       quality: QualityOption;
-    }
-  | {
-      type: 'EXPORT_DOWNLOAD_LINKS';
-      payload: ExportLinksPayload;
     };
 
 export type BackgroundEvent = {
